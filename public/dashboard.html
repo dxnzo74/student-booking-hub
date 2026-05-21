@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tableau de bord – Student Booking Hub</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<nav class="navbar" id="navbar"></nav>
+<div id="toast"></div>
+
+<div class="page-container">
+  <!-- Header -->
+  <div class="page-header">
+    <div class="page-header-title">
+      <h1>Réserver une ressource</h1>
+      <p>Parcourez les salles, labos et équipements disponibles</p>
+    </div>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats-bar" id="stats-bar">
+    <div class="stat-card"><div class="spinner"></div></div>
+  </div>
+
+  <!-- Filters -->
+  <div class="filter-bar">
+    <input type="text" id="search-input" placeholder="🔍 Rechercher une ressource…" style="flex:1;min-width:200px;" />
+    <select id="type-filter">
+      <option value="">Tous les types</option>
+      <option value="room">Salles</option>
+      <option value="lab">Laboratoires</option>
+      <option value="equipment">Équipements</option>
+    </select>
+  </div>
+
+  <!-- Resource grid -->
+  <div class="grid-3" id="resource-grid">
+    <div class="spinner" style="grid-column:1/-1;"></div>
+  </div>
+</div>
+
+<!-- Booking Modal -->
+<div class="modal-overlay" id="booking-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 id="modal-title">Réserver</h2>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="modal-alert"></div>
+      <div class="form-group">
+        <label>Date</label>
+        <input type="date" id="booking-date" />
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;">
+        <div class="form-group">
+          <label>Heure de début</label>
+          <input type="time" id="booking-start" value="08:00" />
+        </div>
+        <div class="form-group">
+          <label>Heure de fin</label>
+          <input type="time" id="booking-end" value="10:00" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Motif (optionnel)</label>
+        <input type="text" id="booking-purpose" placeholder="Ex: TP Réseaux, Projet groupe…" />
+      </div>
+
+      <!-- Occupied slots -->
+      <div id="slots-section" style="display:none;">
+        <p style="font-size:.82rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.5rem;">
+          Créneaux déjà réservés ce jour
+        </p>
+        <div id="slots-list"></div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeModal()">Annuler</button>
+      <button class="btn btn-primary" id="confirm-btn" onclick="confirmBooking()">✅ Confirmer</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/config.js"></script>
+<script>
+  requireAuth();
+  renderNavbar('dashboard');
+
+  let resources = [];
+  let selectedResourceId = null;
+
+  /* ── Load data ── */
+  async function load() {
+    try {
+      resources = await apiFetch('/resources');
+      const bookings = await apiFetch('/bookings');
+
+      // Stats
+      const confirmed = bookings.filter(b => b.status === 'confirmed').length;
+      document.getElementById('stats-bar').innerHTML = `
+        <div class="stat-card">
+          <div class="stat-value">${resources.length}</div>
+          <div class="stat-label">Ressources disponibles</div>
+        </div>
+        <div class="stat-card green">
+          <div class="stat-value">${confirmed}</div>
+          <div class="stat-label">Mes réservations actives</div>
+        </div>
+        <div class="stat-card yellow">
+          <div class="stat-value">${resources.filter(r => r.type === 'room').length}</div>
+          <div class="stat-label">Salles</div>
+        </div>
+        <div class="stat-card" style="border-left-color:#7C3AED;">
+          <div class="stat-value">${resources.filter(r => r.type === 'lab').length}</div>
+          <div class="stat-label">Laboratoires</div>
+        </div>
+      `;
+
+      renderGrid(resources);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  function renderGrid(list) {
+    const grid = document.getElementById('resource-grid');
+    if (list.length === 0) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">
+        <div class="empty-icon">🔍</div>
+        <h3>Aucune ressource trouvée</h3>
+        <p>Essayez de modifier vos filtres</p>
+      </div>`;
+      return;
+    }
+    grid.innerHTML = list.map(r => {
+      const iconClass = r.type === 'lab' ? 'lab' : r.type === 'equipment' ? 'equip' : '';
+      return `
+        <div class="resource-card">
+          <div class="resource-card-header">
+            <div class="resource-icon ${iconClass}">${TYPE_ICONS[r.type] || '📦'}</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:.5rem;">
+              <h3 style="flex:1;">${r.name}</h3>
+              <span class="badge ${TYPE_BADGE[r.type]}">${TYPE_LABELS[r.type]}</span>
+            </div>
+          </div>
+          <div class="resource-card-body">
+            <p style="font-size:.88rem;color:var(--text-muted);">${r.description || 'Aucune description'}</p>
+            <div style="margin-top:.75rem;font-size:.85rem;color:var(--text-muted);">
+              👥 Capacité : <strong style="color:var(--text);">${r.capacity} pers.</strong>
+            </div>
+            ${!r.available ? '<div class="badge badge-red" style="margin-top:.5rem;">Indisponible</div>' : ''}
+          </div>
+          <div class="resource-card-footer">
+            ${r.available
+              ? `<button class="btn btn-primary btn-sm" onclick="openModal(${r.id}, '${r.name.replace(/'/g,"\\'")}')">📅 Réserver</button>`
+              : `<button class="btn btn-outline btn-sm" disabled>Non disponible</button>`
+            }
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  /* ── Filters ── */
+  function applyFilters() {
+    const q    = document.getElementById('search-input').value.toLowerCase();
+    const type = document.getElementById('type-filter').value;
+    const list = resources.filter(r =>
+      (r.name.toLowerCase().includes(q) || (r.description || '').toLowerCase().includes(q)) &&
+      (type ? r.type === type : true)
+    );
+    renderGrid(list);
+  }
+  document.getElementById('search-input').addEventListener('input', applyFilters);
+  document.getElementById('type-filter').addEventListener('change', applyFilters);
+
+  /* ── Modal ── */
+  function openModal(resourceId, name) {
+    selectedResourceId = resourceId;
+    document.getElementById('modal-title').textContent = `📅 Réserver – ${name}`;
+    document.getElementById('modal-alert').innerHTML = '';
+    document.getElementById('slots-section').style.display = 'none';
+
+    // Default: today
+    const today = new Date().toISOString().split('T')[0];
+    document.getElementById('booking-date').value = today;
+    document.getElementById('booking-date').min   = today;
+
+    document.getElementById('booking-modal').classList.add('open');
+    loadSlots(resourceId, today);
+  }
+
+  function closeModal() {
+    document.getElementById('booking-modal').classList.remove('open');
+    selectedResourceId = null;
+  }
+
+  document.getElementById('booking-date').addEventListener('change', (e) => {
+    if (selectedResourceId) loadSlots(selectedResourceId, e.target.value);
+  });
+
+  async function loadSlots(resourceId, date) {
+    try {
+      const slots = await apiFetch(`/bookings/availability/${resourceId}?date=${date}`);
+      const section = document.getElementById('slots-section');
+      const list    = document.getElementById('slots-list');
+      if (slots.length === 0) {
+        section.style.display = 'none';
+      } else {
+        section.style.display = 'block';
+        list.innerHTML = slots.map(s =>
+          `<span class="badge badge-red" style="margin:.2rem;">${formatTime(s.start_time)} – ${formatTime(s.end_time)}</span>`
+        ).join('');
+      }
+    } catch {}
+  }
+
+  async function confirmBooking() {
+    const btn = document.getElementById('confirm-btn');
+    const date  = document.getElementById('booking-date').value;
+    const start = document.getElementById('booking-start').value;
+    const end   = document.getElementById('booking-end').value;
+    const purp  = document.getElementById('booking-purpose').value;
+
+    if (!date || !start || !end) {
+      document.getElementById('modal-alert').innerHTML =
+        '<div class="alert alert-error">Veuillez remplir tous les champs obligatoires</div>';
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Réservation...';
+    try {
+      await apiFetch('/bookings', {
+        method: 'POST',
+        body: JSON.stringify({ resource_id: selectedResourceId, date, start_time: start, end_time: end, purpose: purp }),
+      });
+      closeModal();
+      toast('Réservation confirmée ! 🎉', 'success');
+      load();
+    } catch (err) {
+      document.getElementById('modal-alert').innerHTML =
+        `<div class="alert alert-error">${err.message}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✅ Confirmer';
+    }
+  }
+
+  // Close modal on overlay click
+  document.getElementById('booking-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeModal();
+  });
+
+  load();
+</script>
+</body>
+</html>

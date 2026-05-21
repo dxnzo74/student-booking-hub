@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Administration – Student Booking Hub</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<nav class="navbar" id="navbar"></nav>
+<div id="toast"></div>
+
+<div class="page-container">
+  <div class="page-header">
+    <div class="page-header-title">
+      <h1>⚙️ Administration</h1>
+      <p>Gestion des ressources et des réservations</p>
+    </div>
+  </div>
+
+  <!-- Stats -->
+  <div class="stats-bar" id="admin-stats">
+    <div class="spinner"></div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab-btn active" onclick="switchTab('bookings', this)">📋 Toutes les réservations</button>
+    <button class="tab-btn" onclick="switchTab('resources', this)">🏢 Gérer les ressources</button>
+  </div>
+
+  <!-- Bookings panel -->
+  <div id="tab-bookings">
+    <div class="filter-bar">
+      <input type="text" id="bk-search" placeholder="🔍 Rechercher…" oninput="filterBookings()" />
+      <select id="bk-status" onchange="filterBookings()">
+        <option value="">Tous les statuts</option>
+        <option value="confirmed">Confirmées</option>
+        <option value="cancelled">Annulées</option>
+        <option value="completed">Terminées</option>
+      </select>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden;">
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Étudiant</th><th>Ressource</th>
+              <th>Date</th><th>Créneau</th><th>Motif</th>
+              <th>Statut</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="bookings-table">
+            <tr><td colspan="8" style="text-align:center;padding:2rem;"><div class="spinner" style="margin:0 auto;"></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Resources panel (hidden) -->
+  <div id="tab-resources" style="display:none;">
+    <div style="display:flex;justify-content:flex-end;margin-bottom:1rem;">
+      <button class="btn btn-primary" onclick="openResourceModal()">+ Ajouter une ressource</button>
+    </div>
+    <div class="card" style="padding:0;overflow:hidden;">
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Nom</th><th>Type</th><th>Capacité</th>
+              <th>Description</th><th>Statut</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="resources-table">
+            <tr><td colspan="7" style="text-align:center;padding:2rem;"><div class="spinner" style="margin:0 auto;"></div></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Resource Modal -->
+<div class="modal-overlay" id="resource-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 id="res-modal-title">Ajouter une ressource</h2>
+      <button class="modal-close" onclick="closeResourceModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="res-modal-alert"></div>
+      <div class="form-group">
+        <label>Nom</label>
+        <input type="text" id="res-name" placeholder="Ex: Salle A101" />
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:.75rem;">
+        <div class="form-group">
+          <label>Type</label>
+          <select id="res-type">
+            <option value="room">Salle</option>
+            <option value="lab">Laboratoire</option>
+            <option value="equipment">Équipement</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Capacité</label>
+          <input type="number" id="res-capacity" value="1" min="1" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Description</label>
+        <input type="text" id="res-description" placeholder="Description optionnelle" />
+      </div>
+      <div class="form-group">
+        <label>Disponibilité</label>
+        <select id="res-available">
+          <option value="1">Disponible</option>
+          <option value="0">Indisponible</option>
+        </select>
+      </div>
+      <input type="hidden" id="res-id" />
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-outline" onclick="closeResourceModal()">Annuler</button>
+      <button class="btn btn-primary" onclick="saveResource()">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<script src="/js/config.js"></script>
+<script>
+  // Admin guard
+  requireAuth();
+  const user = getUser();
+  if (user?.role !== 'admin') {
+    alert('Accès réservé aux administrateurs');
+    window.location.href = '/dashboard.html';
+  }
+  renderNavbar('admin');
+
+  let allBookings  = [];
+  let allResources = [];
+  let editingResourceId = null;
+  let currentTab = 'bookings';
+
+  /* ── Tab switching ── */
+  function switchTab(tab, btn) {
+    currentTab = tab;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-bookings').style.display  = tab === 'bookings'  ? 'block' : 'none';
+    document.getElementById('tab-resources').style.display = tab === 'resources' ? 'block' : 'none';
+  }
+
+  /* ── Load all data ── */
+  async function loadAll() {
+    try {
+      [allBookings, allResources] = await Promise.all([
+        apiFetch('/bookings'),
+        apiFetch('/resources'),
+      ]);
+
+      const confirmed = allBookings.filter(b => b.status === 'confirmed').length;
+      const cancelled = allBookings.filter(b => b.status === 'cancelled').length;
+
+      document.getElementById('admin-stats').innerHTML = `
+        <div class="stat-card">
+          <div class="stat-value">${allBookings.length}</div>
+          <div class="stat-label">Réservations totales</div>
+        </div>
+        <div class="stat-card green">
+          <div class="stat-value">${confirmed}</div>
+          <div class="stat-label">Confirmées</div>
+        </div>
+        <div class="stat-card red">
+          <div class="stat-value">${cancelled}</div>
+          <div class="stat-label">Annulées</div>
+        </div>
+        <div class="stat-card yellow">
+          <div class="stat-value">${allResources.length}</div>
+          <div class="stat-label">Ressources</div>
+        </div>
+      `;
+
+      renderBookings(allBookings);
+      renderResources(allResources);
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  /* ── Bookings table ── */
+  function filterBookings() {
+    const q  = document.getElementById('bk-search').value.toLowerCase();
+    const st = document.getElementById('bk-status').value;
+    const list = allBookings.filter(b =>
+      (b.user_name?.toLowerCase().includes(q) || b.resource_name?.toLowerCase().includes(q)) &&
+      (st ? b.status === st : true)
+    );
+    renderBookings(list);
+  }
+
+  function renderBookings(list) {
+    const tbody = document.getElementById('bookings-table');
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-muted);">Aucune réservation trouvée</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(b => `
+      <tr>
+        <td style="color:var(--text-muted);font-size:.82rem;">#${b.id}</td>
+        <td>
+          <div style="font-weight:500;">${b.user_name}</div>
+          <div style="font-size:.78rem;color:var(--text-muted);">${b.user_email}</div>
+        </td>
+        <td>
+          <span class="badge ${TYPE_BADGE[b.resource_type]}">${TYPE_ICONS[b.resource_type]}</span>
+          ${b.resource_name}
+        </td>
+        <td style="white-space:nowrap;">${b.date}</td>
+        <td style="white-space:nowrap;">${formatTime(b.start_time)} – ${formatTime(b.end_time)}</td>
+        <td style="max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${b.purpose || '–'}</td>
+        <td><span class="badge ${STATUS_BADGE[b.status]}">${STATUS_LABEL[b.status]}</span></td>
+        <td>
+          ${b.status === 'confirmed'
+            ? `<button class="btn btn-danger btn-sm" onclick="cancelBookingAdmin(${b.id})">Annuler</button>`
+            : `<button class="btn btn-outline btn-sm" onclick="deleteBooking(${b.id})">Supprimer</button>`
+          }
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  async function cancelBookingAdmin(id) {
+    if (!confirm('Annuler cette réservation ?')) return;
+    try {
+      await apiFetch(`/bookings/${id}/cancel`, { method: 'PUT' });
+      toast('Réservation annulée', 'success');
+      loadAll();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function deleteBooking(id) {
+    if (!confirm('Supprimer définitivement cette réservation ?')) return;
+    try {
+      await apiFetch(`/bookings/${id}`, { method: 'DELETE' });
+      toast('Réservation supprimée', 'success');
+      loadAll();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  /* ── Resources table ── */
+  function renderResources(list) {
+    const tbody = document.getElementById('resources-table');
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-muted);">Aucune ressource</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(r => `
+      <tr>
+        <td style="color:var(--text-muted);font-size:.82rem;">#${r.id}</td>
+        <td style="font-weight:500;">${r.name}</td>
+        <td><span class="badge ${TYPE_BADGE[r.type]}">${TYPE_ICONS[r.type]} ${TYPE_LABELS[r.type]}</span></td>
+        <td>👥 ${r.capacity}</td>
+        <td style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);">${r.description || '–'}</td>
+        <td>
+          <span class="badge ${r.available ? 'badge-green' : 'badge-red'}">
+            ${r.available ? 'Disponible' : 'Indisponible'}
+          </span>
+        </td>
+        <td style="display:flex;gap:.5rem;">
+          <button class="btn btn-outline btn-sm" onclick="openResourceModal(${r.id})">Modifier</button>
+          <button class="btn btn-danger btn-sm" onclick="deleteResource(${r.id})">Supprimer</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  /* ── Resource modal ── */
+  function openResourceModal(id = null) {
+    editingResourceId = id;
+    document.getElementById('res-modal-alert').innerHTML = '';
+    document.getElementById('res-modal-title').textContent = id ? 'Modifier la ressource' : 'Ajouter une ressource';
+
+    if (id) {
+      const r = allResources.find(r => r.id === id);
+      document.getElementById('res-name').value        = r.name;
+      document.getElementById('res-type').value        = r.type;
+      document.getElementById('res-capacity').value    = r.capacity;
+      document.getElementById('res-description').value = r.description || '';
+      document.getElementById('res-available').value   = r.available;
+    } else {
+      document.getElementById('res-name').value        = '';
+      document.getElementById('res-type').value        = 'room';
+      document.getElementById('res-capacity').value    = 1;
+      document.getElementById('res-description').value = '';
+      document.getElementById('res-available').value   = '1';
+    }
+    document.getElementById('resource-modal').classList.add('open');
+  }
+
+  function closeResourceModal() {
+    document.getElementById('resource-modal').classList.remove('open');
+    editingResourceId = null;
+  }
+
+  async function saveResource() {
+    const body = {
+      name:        document.getElementById('res-name').value.trim(),
+      type:        document.getElementById('res-type').value,
+      capacity:    parseInt(document.getElementById('res-capacity').value),
+      description: document.getElementById('res-description').value.trim(),
+      available:   parseInt(document.getElementById('res-available').value),
+    };
+
+    if (!body.name) {
+      document.getElementById('res-modal-alert').innerHTML =
+        '<div class="alert alert-error">Le nom est requis</div>';
+      return;
+    }
+
+    try {
+      if (editingResourceId) {
+        await apiFetch(`/resources/${editingResourceId}`, { method: 'PUT', body: JSON.stringify(body) });
+        toast('Ressource mise à jour ✅', 'success');
+      } else {
+        await apiFetch('/resources', { method: 'POST', body: JSON.stringify(body) });
+        toast('Ressource ajoutée ✅', 'success');
+      }
+      closeResourceModal();
+      loadAll();
+    } catch (err) {
+      document.getElementById('res-modal-alert').innerHTML =
+        `<div class="alert alert-error">${err.message}</div>`;
+    }
+  }
+
+  async function deleteResource(id) {
+    if (!confirm('Supprimer cette ressource ? Toutes ses réservations seront aussi supprimées.')) return;
+    try {
+      await apiFetch(`/resources/${id}`, { method: 'DELETE' });
+      toast('Ressource supprimée', 'success');
+      loadAll();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  document.getElementById('resource-modal').addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeResourceModal();
+  });
+
+  loadAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mes réservations – Student Booking Hub</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+
+<nav class="navbar" id="navbar"></nav>
+<div id="toast"></div>
+
+<div class="page-container">
+  <div class="page-header">
+    <div class="page-header-title">
+      <h1>Mes réservations</h1>
+      <p>Historique et gestion de vos réservations</p>
+    </div>
+    <a href="/dashboard.html" class="btn btn-primary">+ Nouvelle réservation</a>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <button class="tab-btn active" onclick="filterStatus('all', this)">Toutes</button>
+    <button class="tab-btn" onclick="filterStatus('confirmed', this)">✅ Confirmées</button>
+    <button class="tab-btn" onclick="filterStatus('cancelled', this)">❌ Annulées</button>
+    <button class="tab-btn" onclick="filterStatus('completed', this)">☑️ Terminées</button>
+  </div>
+
+  <div id="bookings-list">
+    <div class="spinner"></div>
+  </div>
+</div>
+
+<script src="/js/config.js"></script>
+<script>
+  requireAuth();
+  renderNavbar('bookings');
+
+  let allBookings = [];
+  let currentFilter = 'all';
+
+  async function load() {
+    try {
+      allBookings = await apiFetch('/bookings');
+      render();
+    } catch (err) {
+      document.getElementById('bookings-list').innerHTML =
+        `<div class="alert alert-error">${err.message}</div>`;
+    }
+  }
+
+  function filterStatus(status, btn) {
+    currentFilter = status;
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    render();
+  }
+
+  function render() {
+    const list = currentFilter === 'all'
+      ? allBookings
+      : allBookings.filter(b => b.status === currentFilter);
+
+    const container = document.getElementById('bookings-list');
+
+    if (list.length === 0) {
+      container.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-icon">📭</div>
+          <h3>Aucune réservation</h3>
+          <p>Vous n'avez pas encore de réservation dans cette catégorie.</p>
+          <a href="/dashboard.html" class="btn btn-primary" style="margin-top:1rem;">Réserver maintenant</a>
+        </div>`;
+      return;
+    }
+
+    container.innerHTML = `<div style="display:flex;flex-direction:column;gap:.75rem;">` +
+      list.map(b => {
+        const typeIcon = TYPE_ICONS[b.resource_type] || '📦';
+        const canCancel = b.status === 'confirmed';
+        return `
+          <div class="booking-item">
+            <div class="booking-icon">${typeIcon}</div>
+            <div class="booking-info">
+              <h3>${b.resource_name}</h3>
+              <div class="booking-meta">
+                📅 ${formatDate(b.date)} &nbsp;|&nbsp;
+                🕐 ${formatTime(b.start_time)} – ${formatTime(b.end_time)}
+                ${b.purpose ? `&nbsp;|&nbsp; 📝 ${b.purpose}` : ''}
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:.75rem;flex-shrink:0;">
+              <span class="badge ${STATUS_BADGE[b.status]}">${STATUS_LABEL[b.status]}</span>
+              ${canCancel
+                ? `<button class="btn btn-danger btn-sm" onclick="cancelBooking(${b.id})">Annuler</button>`
+                : ''
+              }
+            </div>
+          </div>`;
+      }).join('') + `</div>`;
+  }
+
+  async function cancelBooking(id) {
+    if (!confirm('Êtes-vous sûr de vouloir annuler cette réservation ?')) return;
+    try {
+      await apiFetch(`/bookings/${id}/cancel`, { method: 'PUT' });
+      toast('Réservation annulée', 'success');
+      load();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  }
+
+  load();
+</script>
+</body>
+</html>
